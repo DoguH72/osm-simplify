@@ -3,13 +3,14 @@ from dataclasses import replace
 from typing import List, Tuple, Dict, Optional
 from osm_simplify.models import Place, PlaceList
 
+EARTH_RADIUS_M = 6_371_000.0
 GRID_SIZE_DEG = 0.01  # ~1.1km grid cell size
 
 def _to_grid_key(lat: float, lon: float) -> Tuple[int, int]:
     return (math.floor(lat / GRID_SIZE_DEG), math.floor(lon / GRID_SIZE_DEG))
 
 class LocalSpatialIndex:
-    """In-memory spatial hash grid for instantaneous O(1) POI candidate lookups."""
+    """In-memory spatial hash grid for nearby POI candidate lookups."""
     
     def __init__(self):
         self._grid: Dict[Tuple[int, int], List[Place]] = {}
@@ -29,18 +30,41 @@ class LocalSpatialIndex:
         custom_tags: Optional[Dict[str, str]] = None
     ) -> PlaceList:
         
-        lat_delta = radius_m / 111_000.0
-        lon_delta = radius_m / (111_000.0 * math.cos(math.radians(center_lat)))
-        
-        min_key = _to_grid_key(center_lat - lat_delta, center_lon - lon_delta)
-        max_key = _to_grid_key(center_lat + lat_delta, center_lon + lon_delta)
-        
-        candidates: List[Place] = []
-        for c_lat in range(min_key[0], max_key[0] + 1):
-            for c_lon in range(min_key[1], max_key[1] + 1):
-                cell_key = (c_lat, c_lon)
-                if cell_key in self._grid:
-                    candidates.extend(self._grid[cell_key])
+        if not (-90 <= center_lat <= 90 and -180 <= center_lon <= 180):
+            raise ValueError("Query coordinates are out of range")
+        if not math.isfinite(radius_m) or radius_m < 0:
+            raise ValueError("Query radius must be finite and nonnegative")
+
+        angle = radius_m / EARTH_RADIUS_M
+        latitude = math.radians(center_lat)
+        lat_delta = math.degrees(angle)
+        south = max(-90, center_lat - lat_delta)
+        north = min(90, center_lat + lat_delta)
+        if south == -90 or north == 90:
+            longitude_ranges = [(-180, 180)]
+        else:
+            lon_delta = math.degrees(math.asin(min(1.0, math.sin(angle) / math.cos(latitude))))
+            west, east = center_lon - lon_delta, center_lon + lon_delta
+            if west <= -180:
+                longitude_ranges = [(west + 360, 180), (-180, east)]
+            elif east >= 180:
+                longitude_ranges = [(west, 180), (-180, east - 360)]
+            else:
+                longitude_ranges = [(west, east)]
+
+        candidates = []
+        for west, east in longitude_ranges:
+            min_lat, min_lon = _to_grid_key(south, west)
+            max_lat, max_lon = _to_grid_key(north, east)
+            cells = (max_lat - min_lat + 1) * (max_lon - min_lon + 1)
+            if cells > len(self._grid):
+                for (lat_key, lon_key), places in self._grid.items():
+                    if min_lat <= lat_key <= max_lat and min_lon <= lon_key <= max_lon:
+                        candidates.extend(places)
+            else:
+                for lat_key in range(min_lat, max_lat + 1):
+                    for lon_key in range(min_lon, max_lon + 1):
+                        candidates.extend(self._grid.get((lat_key, lon_key), ()))
 
         results = PlaceList()
         for place in candidates:
@@ -63,7 +87,7 @@ class LocalSpatialIndex:
             dist = self._haversine(center_lat, center_lon, place.lat, place.lon)
             if dist <= radius_m:
                 
-                result_place = replace(place, distance_m=round(dist))
+                result_place = replace(place, distance_m=round(dist), raw_tags=place.raw_tags.copy())
                 results.append(result_place)
 
         results.sort(key=lambda p: p.distance_m)
@@ -71,9 +95,8 @@ class LocalSpatialIndex:
 
     @staticmethod
     def _haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-        R = 6371000.0
         phi1, phi2 = math.radians(lat1), math.radians(lat2)
         delta_phi = math.radians(lat2 - lat1)
-        delta_lambda = math.radians(lon2 - lon1)
+        delta_lambda = math.radians(math.remainder(lon2 - lon1, 360))
         a = math.sin(delta_phi / 2.0)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0)**2
-        return R * (2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a)))
+        return EARTH_RADIUS_M * (2.0 * math.asin(math.sqrt(min(1.0, a))))

@@ -1,6 +1,7 @@
 import math
 import time
 import requests
+from copy import deepcopy
 from typing import Optional, Union, Dict
 
 from osm_simplify.models import Place, PlaceList, OverpassServerError
@@ -96,7 +97,7 @@ class GeoFinder:
         delta_phi = math.radians(lat2 - self.lat)
         delta_lambda = math.radians(lon2 - self.lon)
         a = math.sin(delta_phi / 2)**2 + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2)**2
-        return R * (2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)))
+        return R * (2 * math.asin(math.sqrt(min(1.0, a))))
 
     def _extract_subtype(self, tags: dict) -> str:
         for key in ["historic", "tourism", "leisure", "amenity", "man_made", "landuse"]:
@@ -115,27 +116,27 @@ class GeoFinder:
             radius_m = self.MAX_RADIUS_M
 
         category_name = category_config["name"] if isinstance(category_config, dict) else category_config
-        cache_key = (round(self.lat, 4), round(self.lon, 4), category_name, radius_m)
-
-        if cache_key in self._query_cache:
-            return self._query_cache[cache_key]
-
-        # fast O(1) offline spatial index lookup
-        if self.spatial_index:
-            results = self.spatial_index.query_nearby(
+        if self.local_file:
+            if self.local_file not in self._file_index_cache:
+                self._file_index_cache[self.local_file] = load_local_file_to_index(self.local_file)
+            self.spatial_index = self._file_index_cache[self.local_file]
+            return self.spatial_index.query_nearby(
                 center_lat=self.lat,
                 center_lon=self.lon,
                 radius_m=radius_m,
                 category_name=category_name,
                 custom_tags=tags
             )
-            self._query_cache[cache_key] = results
-            return results
 
         #online overpass request handling
         category_tags = category_config["overpass"] if isinstance(category_config, dict) else (f'["{category_config}"]',)
         if isinstance(category_tags, str):
             category_tags = (category_tags,)
+
+        cache_key = (self.lat, self.lon, category_name, tuple(category_tags),
+                     radius_m, tuple(sorted((tags or {}).items())))
+        if cache_key in self._query_cache:
+            return deepcopy(self._query_cache[cache_key])
 
         lat_clean = round(self.lat, 5)
         lon_clean = round(self.lon, 5)
@@ -177,11 +178,15 @@ class GeoFinder:
         places = PlaceList()
         for elem in payload.get("elements", []):
             elem_tags = elem.get("tags", {})
+            if tags and any(elem_tags.get(key) != value for key, value in tags.items()):
+                continue
             subtype = self._extract_subtype(elem_tags)
             raw_name = elem_tags.get("name") or elem_tags.get("brand") or elem_tags.get("operator") or f"Unnamed {subtype.capitalize()}"
 
-            e_lat = elem.get("lat") or (elem.get("center", {}).get("lat") if isinstance(elem.get("center"), dict) else None)
-            e_lon = elem.get("lon") or (elem.get("center", {}).get("lon") if isinstance(elem.get("center"), dict) else None)
+            center = elem.get("center")
+            center = center if isinstance(center, dict) else {}
+            e_lat = elem.get("lat", center.get("lat"))
+            e_lon = elem.get("lon", center.get("lon"))
 
             if e_lat is not None and e_lon is not None:
                 places.append(Place(
@@ -196,7 +201,9 @@ class GeoFinder:
 
         places.sort(key=lambda p: p.distance_m)
         if places:
-            self._query_cache[cache_key] = places
+            if len(self._query_cache) >= self.CACHE_MAX_SIZE:
+                self._query_cache.pop(next(iter(self._query_cache)))
+            self._query_cache[cache_key] = deepcopy(places)
         return places
 
     def get_closest(self, category_config: dict, radius_m: int = 1000) -> Optional[Place]:

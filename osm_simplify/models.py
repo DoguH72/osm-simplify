@@ -42,6 +42,25 @@ class Place:
 
 class PlaceList(list):
     """Custom list wrapper to support batch .to_geojson() exports on returned places."""
+
+    def to_numpy(self):
+        """Return a structured NumPy array with one row per place."""
+        try:
+            import numpy as np
+        except ImportError as error:
+            raise ImportError("Install osm-simplify[numpy] to export NumPy arrays") from error
+
+        dtype = [
+            ("name", object), ("category", object), ("subtype", object),
+            ("lat", "float64"), ("lon", "float64"), ("distance_m", "int64"),
+            ("raw_tags", object),
+        ]
+        rows = [
+            (place.name, place.category, place.subtype, place.lat, place.lon,
+             place.distance_m, place.raw_tags.copy())
+            for place in self
+        ]
+        return np.array(rows, dtype=dtype)
     
     def to_geojson(self) -> Dict[str, Any]:
         """Export the entire result list as a standard GeoJSON FeatureCollection."""

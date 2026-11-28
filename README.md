@@ -246,6 +246,38 @@ with open("food_spots.geojson", "w", encoding="utf-8") as f:
 
 
 
+### 5. NumPy Export
+
+Install the optional extra with `pip install "osm-simplify[numpy]"`, or
+`pip install -e ".[numpy]"` from a local clone.
+
+```python
+places = spot.get_nearby(Category.PARK, radius_m=1000)
+rows = places.to_numpy()
+nearby_latitudes = rows["lat"][rows["distance_m"] <= 250]
+```
+
+The structured array has one row per place and fields for `name`, `category`,
+`subtype`, `lat`, `lon`, `distance_m`, and `raw_tags`. Text and tag dictionaries
+use object fields. Empty results have the same dtype and zero rows.
+
+### PBF Geometry and Coverage
+
+The offline PBF reader supports snapshot extracts with ordinary nodes, dense
+nodes, ways, and relations, using raw or zlib-compressed blocks. Each tagged
+way or relation becomes one searchable point at the center of its available
+geometry's latitude and longitude bounds. Nested relation members are followed,
+and missing references are skipped. Ways and relations with no available
+coordinates are omitted. These centers can fall outside the feature, especially
+for shapes crossing the antimeridian. The reader loads PBF blocks incrementally
+and keeps node coordinates and unresolved references in memory during indexing.
+
+### Running Tests
+
+Run `python -B -m unittest discover -s tests -v` from the repository root.
+GitHub Actions runs the suite on Python 3.8 and 3.12 with the NumPy extra
+installed. The fixtures are generated locally and the Overpass calls are mocked.
+
 ## 🧩 Core API Reference
 
 
@@ -256,7 +288,7 @@ with open("food_spots.geojson", "w", encoding="utf-8") as f:
 
 - **`Place`**: Clean dataclass representing a found location (`.name`, `.category`, `.subtype`, `.lat`, `.lon`, `.distance_m`, `.raw_tags`, `.to_dict()`, `.to_geojson_feature()`).
 
-- **`PlaceList`**: Specialized collection list wrapping `Place` objects with batch operations like `.to_geojson()`.
+- **`PlaceList`**: Collection of `Place` objects with `.to_geojson()` and `.to_numpy()` exports.
 
 - **`Category`**: Pre-configured presets (`Category.FOOD`, `Category.PARK`, `Category.MONUMENT`).
 

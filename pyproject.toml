@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "osm-simplify"
-version = "1.1.0"
-description = "Lightweight, zero-dependency offline PBF spatial grid index and OSM search library."
+version = "1.1.1"
+description = "Lightweight OSM search library with a pure-Python PBF reader and offline spatial index."
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
@@ -36,6 +36,9 @@ classifiers = [
 dependencies = [
     "requests",
 ]
+
+[project.optional-dependencies]
+numpy = ["numpy"]
 
 [project.urls]
 "Homepage" = "https://github.com/DoguH72/osm-simplify"
