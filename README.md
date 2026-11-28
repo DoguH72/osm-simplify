@@ -266,10 +266,11 @@ use object fields. Empty results have the same dtype and zero rows.
 The offline PBF reader supports snapshot extracts with ordinary nodes, dense
 nodes, ways, and relations, using raw or zlib-compressed blocks. Each tagged
 way or relation becomes one searchable point at the center of its available
-geometry's latitude and longitude bounds. Nested relation members are followed,
-and missing references are skipped. Ways and relations with no available
-coordinates are omitted. These centers can fall outside the feature, especially
-for shapes crossing the antimeridian. The reader loads PBF blocks incrementally
+geometry's latitude and longitude bounds. Way centers use the shortest longitude
+span, accounting for wraparound at the antimeridian. Nested relation members are
+followed, and missing references are skipped. Ways and relations with no available
+coordinates are omitted. Centers can fall outside the feature, especially for
+relations crossing the antimeridian. The reader loads PBF blocks incrementally
 and keeps node coordinates and unresolved references in memory during indexing.
 
 ### Running Tests
