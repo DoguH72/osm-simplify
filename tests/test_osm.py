@@ -63,7 +63,7 @@ class PBFTests(unittest.TestCase):
     def test_forward_refs_dense_and_ordinary_nodes_nested_relation_and_cycles(self):
         named_park = packed(2, 1, 6) + packed(3, 5, 7)
         way = scalar(1, 8) + named_park + packed(8, zigzag(10), zigzag(-8), zigzag(97))
-        # Parent points to a child before its definition. The child points back and to a way.
+        
         parent = (scalar(1, 1) + packed(2, 1) + packed(3, 8) +
                   packed(8, 0) + packed(9, zigzag(2)) + packed(10, 2))
         child = (scalar(1, 2) + packed(8, 0, 9) +
@@ -97,6 +97,40 @@ class PBFTests(unittest.TestCase):
         place, = index.query_nearby(0, 0, 5)
         self.assertAlmostEqual(place.lat, 0.000001)
         self.assertAlmostEqual(place.lon, 0.000002)
+
+    def test_way_center_crosses_antimeridian(self):
+        
+        east = (
+            scalar(1, zigzag(1))
+            + scalar(8, zigzag(1))
+            + scalar(9, zigzag(179_999_000))
+        )
+        west = (
+            scalar(1, zigzag(2))
+            + scalar(8, zigzag(1))
+            + scalar(9, zigzag(-179_999_000))
+        )
+
+        way = (
+            scalar(1, 20)
+            + packed(2, 1)
+            + packed(3, 5)
+            + packed(8, zigzag(1), zigzag(1))
+        )
+        header = block(b"OSMHeader", message(4, b"OsmSchema-V0.6"))
+        data = block(
+            b"OSMData",
+            primitives(message(1, east) + message(1, west), message(3, way)),
+        )
+        index = self.read(header + data)
+
+        for lon in (179.999, -179.999):
+            with self.subTest(lon=lon):
+                places = index.query_nearby(0, lon, 300)
+                self.assertEqual([place.name for place in places], ["Park"])
+                self.assertAlmostEqual(abs(places[0].lon), 180.0)
+
+        self.assertEqual(index.query_nearby(0, 0, 300), [])
 
     def test_malformed_blocks_raise_value_error(self):
         bad_dense = packed(1, 2) + packed(8, 0) + packed(9, 0) + packed(10, 1)

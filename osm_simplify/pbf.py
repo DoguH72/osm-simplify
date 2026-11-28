@@ -276,6 +276,25 @@ def _point_bounds(point):
     return (*point, *point)
 
 
+def _way_center(bounds, locations):
+    south, west, north, east = bounds
+    longitude = (west + east) / 2
+    if east - west > 180:
+        
+        largest_gap = west + 360 - east
+        longitudes = sorted(lon for _, lon in locations)
+        previous = longitudes[0]
+        for current in longitudes:
+            gap = current - previous
+            if gap > largest_gap:
+                largest_gap = gap
+                longitude = (previous + current + 360) / 2
+            previous = current
+        if longitude > 180:
+            longitude -= 360
+    return (south + north) / 2, longitude
+
+
 def _relation_bounds(relation_id, relations, nodes, ways):
     pending = [relation_id]
     visited = set()
@@ -340,10 +359,13 @@ class PBFReader:
             osm_id, (tags, (refs, locations)) = ways.popitem()
             if locations is None:
                 locations = (nodes[ref] for ref in refs if ref in nodes)
+                if tags:
+                    locations = list(locations)
             bounds = _merge_bounds(map(_point_bounds, locations))
             if bounds is not None:
                 way_bounds[osm_id] = bounds
-                _add_center(index, tags, bounds)
+                if tags:
+                    _add_place(index, tags, _way_center(bounds, locations))
 
         for osm_id, tags in relation_tags.items():
             bounds = _merge_bounds(_relation_bounds(osm_id, relations, nodes, way_bounds))
