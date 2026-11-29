@@ -192,6 +192,15 @@ class LookupTests(unittest.TestCase):
                 self.assertEqual(len(finder.places_in_bbox(bounds)), 3)
                 self.assertIs(finder.spatial_index, original_index)
 
+    def test_bbox_includes_upper_corner_and_returns_empty_place_list(self):
+        index = LocalSpatialIndex()
+        index.add(Place("Upper corner", "general", "general", 1, 2, 0))
+
+        self.assertEqual([p.name for p in index.query_bbox((0, 0, 2, 1))], ["Upper corner"])
+        empty = index.query_bbox((3, 3, 4, 4))
+        self.assertIsInstance(empty, PlaceList)
+        self.assertEqual(empty, [])
+
     def test_bbox_wraps_and_checks_exact_bounds(self):
         index = LocalSpatialIndex()
         points = (("East", 179.999), ("West", -179.999), ("Boundary", -180), ("Zero", 0),
@@ -231,7 +240,16 @@ class LookupTests(unittest.TestCase):
                 places[0].raw_tags.clear()
                 self.assertEqual(finder.get_nearby(Category.FOOD, tags={"name": "second"}), [])
                 self.assertEqual(len(finder.get_nearby(Category.FOOD, tags={"name": "first"})), 1)
+
+                bounds = (-1, -1, 1, 1)
+                place, = finder.places_in_bbox(bounds)
+                self.assertEqual(place.name, "first")
+                place.raw_tags.clear()
+                nearby, = finder.get_nearby(Category.FOOD, tags={"name": "first"})
+                self.assertEqual(nearby.raw_tags["amenity"], "cafe")
+
                 finder.local_file = Path(tmp) / "second.osm"
+                self.assertEqual([p.name for p in finder.places_in_bbox(bounds)], ["second"])
                 self.assertEqual(finder.get_nearby(Category.FOOD)[0].name, "second")
 
     def test_online_zero_coordinates_and_tag_filters(self):
