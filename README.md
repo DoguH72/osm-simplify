@@ -273,6 +273,29 @@ coordinates are omitted. Centers can fall outside the feature, especially for
 relations crossing the antimeridian. The reader loads PBF blocks incrementally
 and keeps node coordinates and unresolved references in memory during indexing.
 
+### OSM IDs and Offline Map Viewports
+
+Search results include `place.osm_type` and `place.osm_id` when the source
+provides them. GeoJSON feature properties include the available fields too.
+Store the two fields together because nodes, ways, and relations have separate
+ID namespaces. Keep your own application ID for ratings or other user data.
+
+For an offline map, use `places_in_bbox()` to fetch the pins in the current viewport.
+The bounds are `(west, south, east, north)` in degrees. The bounds are inclusive,
+and a west value greater than east crosses the antimeridian.
+
+```python
+from osm_simplify import GeoFinder
+
+spot = GeoFinder(45.0705, 7.6868, local_file="turin.osm.pbf")
+museums = spot.places_in_bbox((7.65, 45.05, 7.72, 45.10), tags={"tourism": "museum"})
+pins = museums.to_geojson()
+```
+
+The query reuses the local index, matches every supplied tag, and tests each
+place's indexed point or center against the box. Offline viewport results have
+`distance_m=0`.
+
 ### Running Tests
 
 Run `python -B -m unittest discover -s tests -v` from the repository root.

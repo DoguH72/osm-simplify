@@ -1,6 +1,7 @@
 import math
 from dataclasses import replace
-from typing import List, Tuple, Dict, Optional
+from itertools import chain
+from typing import Dict, Iterator, List, Optional, Tuple
 from osm_simplify.models import Place, PlaceList
 
 EARTH_RADIUS_M = 6_371_000.0
@@ -10,7 +11,7 @@ def _to_grid_key(lat: float, lon: float) -> Tuple[int, int]:
     return (math.floor(lat / GRID_SIZE_DEG), math.floor(lon / GRID_SIZE_DEG))
 
 class LocalSpatialIndex:
-    """In-memory spatial hash grid for nearby POI candidate lookups."""
+    """In-memory spatial hash grid for POI lookups."""
     
     def __init__(self):
         self._grid: Dict[Tuple[int, int], List[Place]] = {}
@@ -20,6 +21,51 @@ class LocalSpatialIndex:
         if key not in self._grid:
             self._grid[key] = []
         self._grid[key].append(place)
+
+    def _candidate_cells(self, south: float, west: float, north: float, east: float) -> Iterator[List[Place]]:
+        min_lat, min_lon = _to_grid_key(south, west)
+        max_lat, max_lon = _to_grid_key(north, east)
+        cells = (max_lat - min_lat + 1) * (max_lon - min_lon + 1)
+        if cells > len(self._grid):
+            for (lat_key, lon_key), places in self._grid.items():
+                if min_lat <= lat_key <= max_lat and min_lon <= lon_key <= max_lon:
+                    yield places
+        else:
+            for lat_key in range(min_lat, max_lat + 1):
+                for lon_key in range(min_lon, max_lon + 1):
+                    places = self._grid.get((lat_key, lon_key))
+                    if places is not None:
+                        yield places
+
+    def query_bbox(
+        self,
+        bounds: Tuple[float, float, float, float],
+        tags: Optional[Dict[str, str]] = None,
+    ) -> PlaceList:
+        """Find indexed points inside inclusive (west, south, east, north) bounds."""
+        west, south, east, north = bounds
+        if not (-90 <= south <= north <= 90 and -180 <= west <= 180 and -180 <= east <= 180):
+            raise ValueError("Invalid bounding box: expected (west, south, east, north) in degrees")
+
+        if west > east:
+            longitude_ranges = [(west, 180), (-180, east)]
+        else:
+            longitude_ranges = [(west, east)]
+            # The dateline can be stored as either -180 or 180.
+            if west == -180 and east < 180:
+                longitude_ranges.append((180, 180))
+            elif east == 180 and west > -180:
+                longitude_ranges.append((-180, -180))
+
+        results = PlaceList()
+        for left, right in longitude_ranges:
+            for place in chain.from_iterable(self._candidate_cells(south, left, north, right)):
+                if not (south <= place.lat <= north and left <= place.lon <= right):
+                    continue
+                if tags and any(place.raw_tags.get(key) != value for key, value in tags.items()):
+                    continue
+                results.append(replace(place, raw_tags=place.raw_tags.copy()))
+        return results
 
     def query_nearby(
         self, 
@@ -54,17 +100,8 @@ class LocalSpatialIndex:
 
         candidates = []
         for west, east in longitude_ranges:
-            min_lat, min_lon = _to_grid_key(south, west)
-            max_lat, max_lon = _to_grid_key(north, east)
-            cells = (max_lat - min_lat + 1) * (max_lon - min_lon + 1)
-            if cells > len(self._grid):
-                for (lat_key, lon_key), places in self._grid.items():
-                    if min_lat <= lat_key <= max_lat and min_lon <= lon_key <= max_lon:
-                        candidates.extend(places)
-            else:
-                for lat_key in range(min_lat, max_lat + 1):
-                    for lon_key in range(min_lon, max_lon + 1):
-                        candidates.extend(self._grid.get((lat_key, lon_key), ()))
+            for places in self._candidate_cells(south, west, north, east):
+                candidates.extend(places)
 
         results = PlaceList()
         for place in candidates:

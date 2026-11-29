@@ -312,7 +312,7 @@ def _relation_bounds(relation_id, relations, nodes, ways):
                 pending.append(ref)
 
 
-def _add_place(index, tags, point):
+def _add_place(index, tags, point, osm_type, osm_id):
     subtype = _extract_subtype(tags)
     name = tags.get("name") or tags.get("brand") or tags.get("operator")
     index.add(Place(
@@ -323,13 +323,15 @@ def _add_place(index, tags, point):
         lon=point[1],
         distance_m=0,
         raw_tags=tags,
+        osm_type=osm_type,
+        osm_id=osm_id,
     ))
 
 
-def _add_center(index, tags, bounds):
+def _add_center(index, tags, bounds, osm_id):
     if tags and bounds is not None:
         south, west, north, east = bounds
-        _add_place(index, tags, ((south + north) / 2, (west + east) / 2))
+        _add_place(index, tags, ((south + north) / 2, (west + east) / 2), "relation", osm_id)
 
 
 class PBFReader:
@@ -346,7 +348,7 @@ class PBFReader:
                     if kind == 1:
                         nodes[osm_id] = geometry
                         if tags:
-                            _add_place(index, tags, geometry)
+                            _add_place(index, tags, geometry, "node", osm_id)
                     elif kind == 3:
                         ways[osm_id] = tags, geometry
                     else:
@@ -365,12 +367,19 @@ class PBFReader:
             if bounds is not None:
                 way_bounds[osm_id] = bounds
                 if tags:
-                    _add_place(index, tags, _way_center(bounds, locations))
+                    _add_place(index, tags, _way_center(bounds, locations), "way", osm_id)
 
         for osm_id, tags in relation_tags.items():
             bounds = _merge_bounds(_relation_bounds(osm_id, relations, nodes, way_bounds))
-            _add_center(index, tags, bounds)
+            _add_center(index, tags, bounds, osm_id)
 
+
+
+def _xml_osm_id(element):
+    try:
+        return int(element.attrib.get("id"))
+    except (TypeError, ValueError):
+        return None
 
 
 def load_local_file_to_index(filepath: str) -> LocalSpatialIndex:
@@ -406,7 +415,9 @@ def load_local_file_to_index(filepath: str) -> LocalSpatialIndex:
                 lat=float(node.attrib['lat']),
                 lon=float(node.attrib['lon']),
                 distance_m=0,
-                raw_tags=tags
+                raw_tags=tags,
+                osm_type="node",
+                osm_id=_xml_osm_id(node),
             ))
 
         for way in root.findall("way"):
@@ -431,7 +442,9 @@ def load_local_file_to_index(filepath: str) -> LocalSpatialIndex:
                     lat=sum(lats) / len(lats),
                     lon=sum(lons) / len(lons),
                     distance_m=0,
-                    raw_tags=tags
+                    raw_tags=tags,
+                    osm_type="way",
+                    osm_id=_xml_osm_id(way),
                 ))
 
     else:
