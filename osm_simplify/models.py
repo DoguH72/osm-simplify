@@ -1,6 +1,8 @@
 
 from dataclasses import dataclass, field, asdict
-from typing import Dict, Any
+from typing import Any, Dict, Literal, Optional
+
+OSMType = Literal["node", "way", "relation"]
 
 class OverpassServerError(Exception):
     """Raised when all Overpass API mirrors fail or are overloaded."""
@@ -15,25 +17,32 @@ class Place:
     lon: float
     distance_m: int
     raw_tags: Dict[str, str] = field(default_factory=dict)
+    osm_type: Optional[OSMType] = None
+    osm_id: Optional[int] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     def to_geojson_feature(self) -> Dict[str, Any]:
         """Convert a single Place to a GeoJSON Feature dictionary."""
+        properties = {
+            "name": self.name,
+            "category": self.category,
+            "subtype": self.subtype,
+            "distance_m": self.distance_m,
+            "tags": self.raw_tags,
+        }
+        if self.osm_type is not None:
+            properties["osm_type"] = self.osm_type
+        if self.osm_id is not None:
+            properties["osm_id"] = self.osm_id
         return {
             "type": "Feature",
             "geometry": {
                 "type": "Point",
                 "coordinates": [self.lon, self.lat]  #GeoJSON is [lon, lat] :)
             },
-            "properties": {
-                "name": self.name,
-                "category": self.category,
-                "subtype": self.subtype,
-                "distance_m": self.distance_m,
-                "tags": self.raw_tags
-            }
+            "properties": properties,
         }
 
     def __repr__(self):

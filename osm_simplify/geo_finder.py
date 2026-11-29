@@ -2,7 +2,7 @@ import math
 import time
 import requests
 from copy import deepcopy
-from typing import Optional, Union, Dict
+from typing import Dict, Optional, Tuple, Union
 
 from osm_simplify.models import Place, PlaceList, OverpassServerError
 from osm_simplify.index import LocalSpatialIndex
@@ -32,12 +32,19 @@ class GeoFinder:
         self.location_name = location_name
         self.local_file = local_file
         
-        # Load and index local file ONCE at initialization
         self.spatial_index: Optional[LocalSpatialIndex] = None
         if self.local_file:
-            if self.local_file not in self._file_index_cache:
-                self._file_index_cache[self.local_file] = load_local_file_to_index(self.local_file)
-            self.spatial_index = self._file_index_cache[self.local_file]
+            self._get_local_index()
+
+    def _get_local_index(self) -> LocalSpatialIndex:
+        filepath = self.local_file
+        if not filepath:
+            raise ValueError("A local OSM file is required for this search")
+        if filepath not in self._file_index_cache:
+            self._file_index_cache[filepath] = load_local_file_to_index(filepath)
+        index = self._file_index_cache[filepath]
+        self.spatial_index = index
+        return index
 
     @classmethod
     def _rate_limit_nominatim(cls):
@@ -105,6 +112,14 @@ class GeoFinder:
                 return tags[key]
         return "general"
 
+    def places_in_bbox(
+        self,
+        bounds: Tuple[float, float, float, float],
+        tags: Optional[Dict[str, str]] = None,
+    ) -> PlaceList:
+        """Find places in an offline map viewport (west, south, east, north)."""
+        return self._get_local_index().query_bbox(bounds, tags=tags)
+
     def get_nearby(
         self, 
         category_config: Union[dict, str], 
@@ -117,10 +132,7 @@ class GeoFinder:
 
         category_name = category_config["name"] if isinstance(category_config, dict) else category_config
         if self.local_file:
-            if self.local_file not in self._file_index_cache:
-                self._file_index_cache[self.local_file] = load_local_file_to_index(self.local_file)
-            self.spatial_index = self._file_index_cache[self.local_file]
-            return self.spatial_index.query_nearby(
+            return self._get_local_index().query_nearby(
                 center_lat=self.lat,
                 center_lon=self.lon,
                 radius_m=radius_m,
@@ -196,7 +208,9 @@ class GeoFinder:
                     lat=e_lat,
                     lon=e_lon,
                     distance_m=round(self._haversine(e_lat, e_lon)),
-                    raw_tags=elem_tags
+                    raw_tags=elem_tags,
+                    osm_type=elem.get("type"),
+                    osm_id=elem.get("id"),
                 ))
 
         places.sort(key=lambda p: p.distance_m)

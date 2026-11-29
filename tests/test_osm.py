@@ -86,6 +86,17 @@ class PBFTests(unittest.TestCase):
         self.assertEqual(len(index.query_nearby(0, 0, 10)), 3)
         self.assertEqual(places["Cafe"].category, "food")
         self.assertEqual(places["Park"].raw_tags["leisure"], "park")
+        self.assertEqual(
+            [place.osm_id for place in index.query_bbox((0, 0, 0.00001, 0.00001), {"leisure": "park"})],
+            [8],
+        )
+        for name, kind, osm_id in (("Cafe", "node", 3), ("Park", "way", 8),
+                                   ("Nested", "relation", 1)):
+            with self.subTest(name=name):
+                place = places[name]
+                self.assertEqual((place.osm_type, place.osm_id), (kind, osm_id))
+                properties = place.to_geojson_feature()["properties"]
+                self.assertEqual((properties["osm_type"], properties["osm_id"]), (kind, osm_id))
         for name in ("Park", "Nested"):
             self.assertAlmostEqual(places[name].lat, 0.000002)
             self.assertAlmostEqual(places[name].lon, 0.000003)
@@ -153,6 +164,59 @@ class PBFTests(unittest.TestCase):
 
 
 class LookupTests(unittest.TestCase):
+    def test_places_in_bbox_filters_xml_viewport_and_reuses_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "viewport.osm"
+            path.write_text(
+                '<osm><node id="1" lat="45.07" lon="7.68">'
+                '<tag k="tourism" v="museum"/><tag k="name" v="Museum"/></node>'
+                '<node id="2" lat="45.071" lon="7.681"><tag k="tourism" v="gallery"/></node>'
+                '<node id="3" lat="45.072" lon="7.687"><tag k="tourism" v="museum"/></node>'
+                '<way id="1"><nd ref="1"/><nd ref="2"/>'
+                '<tag k="tourism" v="museum"/><tag k="name" v="Museum Way"/></way></osm>',
+                encoding="utf-8",
+            )
+            with patch.object(GeoFinder, "_file_index_cache", {}):
+                finder = GeoFinder(0, 0, local_file=path)
+                original_index = finder.spatial_index
+                bounds = (7.68, 45.07, 7.685, 45.075)
+                tags = {"tourism": "museum"}
+                places = finder.places_in_bbox(bounds, tags=tags)
+                self.assertIsInstance(places, PlaceList)
+                self.assertCountEqual(
+                    [(place.osm_type, place.osm_id) for place in places],
+                    [("node", 1), ("way", 1)],
+                )
+                places[0].raw_tags.clear()
+                self.assertEqual(len(finder.places_in_bbox(bounds, tags=tags)), 2)
+                self.assertEqual(len(finder.places_in_bbox(bounds)), 3)
+                self.assertIs(finder.spatial_index, original_index)
+
+    def test_bbox_wraps_and_checks_exact_bounds(self):
+        index = LocalSpatialIndex()
+        points = (("East", 179.999), ("West", -179.999), ("Boundary", -180), ("Zero", 0),
+                  ("Gap", 0.00015))
+        for name, lon in points:
+            index.add(Place(name, "general", "general", 0, lon, 0))
+        self.assertCountEqual(
+            [p.name for p in index.query_bbox((179.998, 0, -179.998, 0))],
+            ["East", "West", "Boundary"],
+        )
+        self.assertEqual(
+            [p.name for p in index.query_bbox((179.9995, 0, 180, 0))], ["Boundary"],
+        )
+        self.assertEqual(len(index.query_bbox((-180, -90, 180, 90))), 5)
+        # The two ranges share a grid cell but exclude the gap inside it.
+        self.assertCountEqual(
+            [p.name for p in index.query_bbox((0.0002, 0, 0.0001, 0))],
+            ["East", "West", "Boundary", "Zero"],
+        )
+        for bounds in ((0, 1, 1, 0), (-181, 0, 0, 1), (0, 0, float("nan"), 1)):
+            with self.subTest(bounds=bounds), self.assertRaisesRegex(ValueError, "bounding box"):
+                index.query_bbox(bounds)
+        with self.assertRaisesRegex(ValueError, "local OSM file"):
+            GeoFinder(0, 0).places_in_bbox((0, 0, 1, 1))
+
     def test_offline_filters_and_files_are_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("first", "second"):
@@ -163,6 +227,7 @@ class LookupTests(unittest.TestCase):
                 finder = GeoFinder(0, 0, local_file=Path(tmp) / "first.osm")
                 places = finder.get_nearby(Category.FOOD, tags={"name": "first"})
                 self.assertEqual(places[0].name, "first")
+                self.assertEqual((places[0].osm_type, places[0].osm_id), ("node", 1))
                 places[0].raw_tags.clear()
                 self.assertEqual(finder.get_nearby(Category.FOOD, tags={"name": "second"}), [])
                 self.assertEqual(len(finder.get_nearby(Category.FOOD, tags={"name": "first"})), 1)
@@ -172,7 +237,7 @@ class LookupTests(unittest.TestCase):
     def test_online_zero_coordinates_and_tag_filters(self):
         response = Mock(status_code=200)
         response.json.return_value = {"elements": [
-            {"lat": 0, "lon": 0, "tags": {"amenity": "cafe"}},
+            {"type": "node", "id": 12, "lat": 0, "lon": 0, "tags": {"amenity": "cafe"}},
             {"lat": 0, "lon": 0, "tags": {"amenity": "pub"}},
         ]}
         with patch.object(GeoFinder, "_query_cache", {}), patch.object(
@@ -182,6 +247,8 @@ class LookupTests(unittest.TestCase):
             for subtype in ("cafe", "pub"):
                 place, = finder.get_nearby(Category.FOOD, tags={"amenity": subtype})
                 self.assertEqual((place.subtype, place.distance_m), (subtype, 0))
+                identity = ("node", 12) if subtype == "cafe" else (None, None)
+                self.assertEqual((place.osm_type, place.osm_id), identity)
 
     def test_wrapped_polar_and_large_searches(self):
         index = LocalSpatialIndex()
